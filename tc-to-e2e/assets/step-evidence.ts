@@ -16,6 +16,8 @@ export type EvidenceCase = {
   testData?: string
   /** Anything a reader needs to weigh the result, e.g. that the data was mocked. */
   notes?: string
+  /** How many Test Steps the sheet lists, when the case records only some of them. */
+  total?: number
 }
 
 export type EvidenceStepInput = {
@@ -40,6 +42,38 @@ export const EVIDENCE_FILE = 'evidence.json'
 
 const startedAt = new WeakMap<TestInfo, number>()
 
+const FINAL_FRAME_HOLD_MS = 1500
+const OPEN_LIST_DWELL_MS = 800
+
+/**
+ * Call between opening a list and closing it again in a helper that only reads the list.
+ * The options are in the DOM, so the read succeeds, while the menu is still fading in —
+ * closing it right away means the open list never reaches the clip. Recorded runs only.
+ */
+export async function dwellOnOpenList(page: Page): Promise<void> {
+  if (!process.env.E2E_VIDEO) return
+  await page.waitForTimeout(OPEN_LIST_DWELL_MS)
+}
+
+/**
+ * Call from `afterEach` in every spec that uses `StepEvidence`:
+ *
+ *   test.afterEach(({ page }, testInfo) => holdFinalFrame(page, testInfo))
+ *
+ * Playwright's video trails the screen by up to a second and stops when the context
+ * closes, so without this hold a last step that opens a list or changes page ends the
+ * clip before its result is on screen — the panel says "ผ่าน" over a frame that does not
+ * show it. No DOM condition marks the video catching up, so this is a fixed wait, and it
+ * only runs on a recorded run.
+ */
+export async function holdFinalFrame(
+  page: Page,
+  info: TestInfo,
+): Promise<void> {
+  if (!process.env.E2E_VIDEO || info.status === 'skipped') return
+  await page.waitForTimeout(FINAL_FRAME_HOLD_MS)
+}
+
 /**
  * Collects a case's evidence for the 1:1 result page and the panel burned into its clip
  * (tc-to-e2e `scripts/evidence-report.mjs`): per Test Step, the sheet's Step and Expected text, the
@@ -63,6 +97,18 @@ export class StepEvidence {
     private readonly testCase: EvidenceCase,
   ) {
     if (!startedAt.has(info)) startedAt.set(info, Date.now())
+  }
+
+  /**
+   * Adds to the run's Test Data and notes — for a case whose data is read part by part,
+   * e.g. a row that runs the steps of several earlier rows.
+   */
+  extend({ testData, notes }: { testData?: string; notes?: string }): void {
+    const join = (before: string | undefined, line: string | undefined) =>
+      [before, line].filter(Boolean).join('\n') || undefined
+    this.testCase.testData = join(this.testCase.testData, testData)
+    if (notes && !this.testCase.notes?.includes(notes))
+      this.testCase.notes = join(this.testCase.notes, notes)
   }
 
   /** Seconds since the test started — call when a Test Step begins. */

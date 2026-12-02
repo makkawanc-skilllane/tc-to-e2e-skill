@@ -16,8 +16,11 @@
  * --timezone  for the run date shown (default Asia/Bangkok)
  * --title --eyebrow --heading --env --account --browser --source   page text
  *
+ * The panel goes UNDER the picture (the clip is padded downwards), never over it.
+ * To rebuild a few cases after a rerun, pass just their case folders.
+ *
  * The output folder (index.html + videos/ + shots/) is what gets published.
- * Clips need a FULL ffmpeg (overlay + libvpx), see lib/resolve.mjs.
+ * Clips need a FULL ffmpeg (pad + overlay + libvpx), see lib/resolve.mjs.
  */
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -69,54 +72,119 @@ const esc = (s) =>
 const PILL = {
   pass: ['ผ่าน', '#1f9d55'],
   fail: ['ไม่ผ่าน', '#d64545'],
+  info: ['บันทึก', '#5b6b8c'],
   pending: ['Blocked', '#c9831f'],
 }
 
-const PANEL_CSS = `
+/**
+ * Sizes scale off the clip's own width, so a narrower clip gets the same proportions
+ * instead of a half-empty strip of giant text. `--tone` is the step's pass/fail colour
+ * down the left edge.
+ */
+function panelCss(width) {
+  const u = width / 1920
+  const px = (n) => `${(n * u).toFixed(1)}px`
+  return `
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600;700&family=IBM+Plex+Mono:wght@400&display=swap');
-html,body{margin:0;background:transparent}
-#p{width:1920px;box-sizing:border-box;padding:14px 28px 16px;background:#141926;color:#f2f4f8;font:21px/1.45 'IBM Plex Sans Thai',sans-serif;display:grid;gap:4px}
-.top{display:flex;align-items:center;gap:14px;margin-bottom:4px}
-.id{color:#7cc4ff;font-weight:700;font-size:23px}
-.t{font-size:23px;flex:1}
-.step{background:#2c3448;border-radius:999px;padding:2px 16px;font-size:20px;color:#e4e8f3}
-.row{display:grid;grid-template-columns:150px 1fr;gap:12px}
+html,body{margin:0;background:#141926}
+#p{width:${width}px;box-sizing:border-box;padding:${px(14)} ${px(28)} ${px(16)} ${px(22)};
+  background:#141926;color:#f2f4f8;display:grid;gap:${px(4)};align-content:start;
+  border-left:${px(6)} solid var(--tone);
+  font:${px(21)}/1.45 'IBM Plex Sans Thai','Sarabun','Noto Sans Thai',sans-serif}
+.top{display:flex;align-items:center;gap:${px(14)};margin-bottom:${px(4)}}
+.id{color:#7cc4ff;font-weight:700;font-size:${px(23)}}
+.t{font-size:${px(23)};flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.step{background:#2c3448;border-radius:999px;padding:${px(2)} ${px(16)};font-size:${px(20)};color:#e4e8f3}
+.row{display:grid;grid-template-columns:${px(168)} 1fr;gap:${px(12)}}
 .row b{color:#9aa4bf;font-weight:600}
-.row i{font-style:normal;font-weight:600;color:#fff;border-radius:999px;padding:1px 14px;margin-right:6px}
+.row i{font-style:normal;font-weight:600;color:#fff;border-radius:999px;padding:${px(1)} ${px(14)};margin-right:${px(6)}}
 .mono{font-family:'IBM Plex Mono',monospace;color:#9aa4bf}`
+}
 
-function panelHtml(c, s, total) {
+/** `height` pins every panel of a clip to one size — see `burnPanels`. */
+function panelHtml(c, s, total, width, height) {
   const [word, color] = PILL[s.status] ?? PILL.pending
-  return `<style>${PANEL_CSS}</style><div id="p">
+  const fixed = height ? `height:${height}px;` : ''
+  return `<style>${panelCss(width)}</style><div id="p" style="--tone:${color};${fixed}">
   <div class="top"><span class="id">${esc(c.id)}</span><span class="t">${esc(c.title)}</span><span class="step">Step ${s.n}/${total}</span></div>
-  <div class="row"><b>Step</b><span>${esc(s.step)}</span></div>
-  <div class="row"><b>Expected</b><span>${esc(s.expected ?? '—')}</span></div>
-  <div class="row"><b>Actual</b><span><i style="background:${color}">${word}</i> ${esc(checksLine(s.checks))}</span></div>
+  <div class="row"><b>Test Step</b><span>${esc(s.step)}</span></div>
+  <div class="row"><b>Expected Result</b><span>${esc(s.expected ?? '—')}</span></div>
+  <div class="row"><b>Actual Result</b><span><i style="background:${color}">${word}</i> ${esc(checksLine(s.checks) || 'ทำตามขั้นตอนแล้ว')}</span></div>
   <div class="row"><b>URL</b><span class="mono">${esc(s.url)}</span></div>
 </div>`
 }
 
-/** Burns one panel per Test Step into the clip; step 1's shows from the start. */
+/** `1920x1080` off ffmpeg's own banner, which `-i` alone prints to stderr. */
+function probeSize(file, ffmpeg) {
+  let info = ''
+  try {
+    execFileSync(ffmpeg, ['-hide_banner', '-i', file], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+  } catch (error) {
+    info = String(error.stderr ?? '')
+  }
+  const match = info.match(/Video:.*?[\s,](\d{2,5})x(\d{2,5})[\s,]/)
+  return match
+    ? { width: Number(match[1]), height: Number(match[2]) }
+    : { width: 1920, height: 1080 }
+}
+
+/**
+ * Grows the clip downwards and burns one panel per Test Step into the space that was
+ * added; step 1's panel shows from the start of the clip.
+ *
+ * Laying the panel OVER the recording (`overlay=0:H-h`) hides the bottom of the app for
+ * the whole run — sticky action bars, the last table rows, a dialog's buttons — and with
+ * them the orange box drawn on whatever the step checked there. Padding first costs one
+ * re-encode and keeps every pixel of the screen; the clip comes out 1920 × (1080 + panel).
+ */
 async function burnPanels(page, ffmpeg, c, input, output, scratch) {
   const steps = [...c.steps].sort((a, b) => a.n - b.n)
+  // A case may record only some of the sheet's steps (a "—" step, a merged row): the
+  // panel still counts the sheet's own total.
+  const total = c.total ?? steps.length
+  const size = probeSize(input, ffmpeg)
+  await page.setViewportSize({ width: size.width, height: 600 })
+
+  // Measure every panel before drawing any: `pad` gives the clip ONE height for its
+  // whole length, so a step whose Expected wraps onto a second line decides the strip
+  // for all of them. Without this the tall panel is cropped.
+  let tallest = 0
+  for (const s of steps) {
+    await page.setContent(panelHtml(c, s, total, size.width), {
+      waitUntil: 'networkidle',
+    })
+    await page.evaluate(() => document.fonts.ready)
+    const box = await page.locator('#p').boundingBox()
+    tallest = Math.max(tallest, Math.ceil(box?.height ?? 0))
+  }
+  // yuv420p needs both dimensions even, or the encode fails and the clip silently
+  // ships without its panel.
+  const strip = 2 * Math.ceil(tallest / 2)
+
   const pngs = []
   for (const s of steps) {
-    await page.setContent(panelHtml(c, s, steps.length), {
+    await page.setContent(panelHtml(c, s, total, size.width, strip), {
       waitUntil: 'networkidle',
     })
     await page.evaluate(() => document.fonts.ready)
     const file = path.join(scratch, `${c.id}-panel-${s.n}.png`)
-    await page.locator('#p').screenshot({ path: file, omitBackground: true })
+    await page.locator('#p').screenshot({ path: file })
     pngs.push(file)
   }
-  let chain = '[0:v]'
-  const filters = steps.map((s, i) => {
+
+  const filters = [`[0:v]pad=iw:${size.height + strip}:0:0:color=#141926[b]`]
+  let chain = '[b]'
+  steps.forEach((s, i) => {
     const from = i === 0 ? 0 : s.at
     const to = i + 1 < steps.length ? steps[i + 1].at : 1e6
     const out = i === steps.length - 1 ? '[v]' : `[v${i}]`
-    const f = `${chain}[${i + 1}:v]overlay=0:H-h:enable='between(t,${from.toFixed(3)},${to.toFixed(3)})'${out}`
+    filters.push(
+      `${chain}[${i + 1}:v]overlay=0:${size.height}:enable='between(t,${from.toFixed(3)},${to.toFixed(3)})'${out}`,
+    )
     chain = out
-    return f
   })
   execFileSync(ffmpeg, [
     '-y',
@@ -174,7 +242,14 @@ async function main() {
     const clip = path.join(dir, 'video.webm')
     if (fs.existsSync(clip)) {
       c.video = `videos/${c.id}.webm`
-      await burnPanels(page, ffmpeg, c, clip, path.join(out, c.video), scratch)
+      await burnPanels(
+        page,
+        ffmpeg,
+        { ...c, total: evidence.total },
+        clip,
+        path.join(out, c.video),
+        scratch,
+      )
     }
     cases.push(c)
     console.log(

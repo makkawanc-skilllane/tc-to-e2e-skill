@@ -4,17 +4,18 @@
 
 1. แปลง TC เป็น spec **Playwright** แบบ 1 TC = 1 test โดยข้อความ Step / Expected ตรงกับชีตทุกตัวอักษร
 2. เทียบ TC กับ **Figma, ตั๋ว และโค้ดจริง** ก่อนเขียน แล้วแยกให้ชัดว่าข้อไหนเป็นบั๊ก ยังไม่พัฒนา หรือต้องถาม BA
-3. รันแล้วได้ **รายงานหลักฐาน 1:1** (Step ↔ Expected ↔ Actual ↔ ภาพ ↔ คลิป) พร้อมคลิป 1920×1080 ที่ฝังแผง Step ไว้
-   พอส่งให้ลูกค้าหรือทีม ก็ดูรู้เรื่องได้โดยไม่ต้องเปิดโค้ด
+3. รันแล้วได้ **รายงานหลักฐาน 1:1** (Step ↔ Expected ↔ Actual ↔ ภาพ ↔ คลิป) พร้อมคลิปที่จอ 1920×1080 ครบ
+   มีแผง Step อยู่ใต้ภาพ และมีกรอบส้มทุกครั้งที่กดหรือตรวจ พอส่งให้ลูกค้าหรือทีม ก็ดูรู้เรื่องได้โดยไม่ต้องเปิดโค้ด
 4. ได้ไฟล์บั๊กพร้อมภาพ crop ที่ตีกรอบแดงและเขียนป้ายภาษาไทย ให้ dev อ่านจบในภาพเดียว
 
 | ส่วน | ทำอะไร |
 |---|---|
-| [`tc-to-e2e/SKILL.md`](tc-to-e2e/SKILL.md) | ขั้นตอนที่ Claude ทำตาม: โหลด config → อ่านโค้ด → Figma → เขียน spec → รัน → รายงาน → บั๊ก |
+| [`tc-to-e2e/SKILL.md`](tc-to-e2e/SKILL.md) | ขั้นตอนที่ Claude ทำตาม: โหลด config → อ่านโค้ด → Figma → เขียน spec → รัน → รายงาน → ส่งผล → บั๊ก |
 | `scripts/evidence-report.mjs` | สร้างหน้ารายงานจาก `evidence.json` + `plan.json` และฝังแผง Step ลงคลิป |
 | `scripts/evidence-report-per-tc.mjs` | แยกไฟล์ HTML 1 ไฟล์ต่อ 1 TC (ฝังคลิปและภาพไว้ในไฟล์ แนบส่งได้) |
 | `scripts/annotate-bug-image.mjs` | crop ภาพบั๊ก + กรอบแดง + เลข + ป้ายภาษาไทย (render ผ่าน Chromium) |
-| `assets/step-evidence.ts` | คลาสที่ spec ใช้เก็บหลักฐานต่อ step |
+| `assets/step-evidence.ts` | คลาสที่ spec ใช้เก็บหลักฐานต่อ step + `holdFinalFrame` |
+| `assets/highlight.ts` | กรอบส้มก่อนทุก action (`click`) และทุกการตรวจ (`focusOn`) |
 | `assets/TC_TO_E2E.template.md` | แม่แบบ config ของแต่ละโปรเจกต์ |
 
 ## ภาพรวมการทำงาน
@@ -38,7 +39,7 @@ flowchart LR
 ## สิ่งที่ต้องมี
 
 - โปรเจกต์ที่ใช้ **Playwright** (TypeScript) อยู่แล้ว · Node 20 ขึ้นไป
-- **ffmpeg ตัวเต็ม** (มี overlay filter + libvpx) ใช้สำหรับฝังแผงลงคลิป: `brew install ffmpeg`, `apt install ffmpeg`
+- **ffmpeg ตัวเต็ม** (มี pad / overlay filter + libvpx) ใช้สำหรับฝังแผงลงคลิป: `brew install ffmpeg`, `apt install ffmpeg`
   หรือ `@ffmpeg-installer/ffmpeg` ในโปรเจกต์ ffmpeg ที่มากับ Playwright ใช้ไม่ได้
 - (แนะนำ) connector **Figma** และ **Google Sheets** ใน Claude ถ้าไม่มี สกิลจะขอ PNG และขอให้คุณกรอกผลลงชีตเอง
 
@@ -50,9 +51,10 @@ tc-to-e2e/                     ตัวสกิล (โฟลเดอร์�
   references/                  เอกสารที่ Claude เปิดอ่านเมื่อถึงขั้นนั้น
     project-structure.md       โครงสร้างโปรเจกต์ Playwright E2E แบบ generic สำหรับเริ่มโปรเจกต์ใหม่
     figma-crosscheck.md        เทียบ TC / ตั๋ว / Figma / โค้ด และลำดับการตัดสิน
-    spec-pattern.md            รูปแบบ spec 1:1 + StepEvidence + mock + fixme
+    spec-pattern.md            รูปแบบ spec 1:1 + StepEvidence + กรอบส้ม/slow step + กับดัก + mock + fixme
     evidence-report.md         plan.json, สถานะแต่ละแถว, คำสั่ง, การตรวจคลิป, การเผยแพร่
-    bug-report.md              ประเภทผล, รูปแบบไฟล์บั๊ก, ภาพ crop, คำถาม BA
+    deliver-results.md         Test Status, ลิงก์คลิปบน Drive, คอมเมนต์ผลลงตั๋ว, ทางสำรองเมื่อ connector หลุด
+    bug-report.md              ประเภทผล, ก่อนสรุปว่าเป็นบั๊ก, รูปแบบไฟล์บั๊ก, ภาพ crop, แนบไฟล์ใน Jira, คำถาม BA
   scripts/
     evidence-report.mjs        test-results → index.html + videos/ + shots/
     evidence-report/merge.mjs  รวม evidence กับ plan (pure, มีเทสต์)
@@ -63,6 +65,7 @@ tc-to-e2e/                     ตัวสกิล (โฟลเดอร์�
   assets/                      ไฟล์ที่สกิลคัดลอกเข้าโปรเจกต์
     step-evidence.ts
     clip-use.ts
+    highlight.ts
     example.spec.ts
     TC_TO_E2E.template.md
 examples/                      plan.example.json, annotate.example.json
@@ -107,7 +110,7 @@ tools/build_skill_zip.sh    # → dist/tc-to-e2e.zip
 1. เปิด Claude Code ในโปรเจกต์ แล้วสั่งงานแรกได้เลย ถ้ายังไม่มี `TC_TO_E2E.md` สกิลจะสร้างจากแม่แบบ
    โดยเติมค่าที่อ่านได้จากโปรเจกต์ ถามค่าที่เหลือ แล้วให้คุณยืนยันก่อนเริ่ม
 2. ตรวจไฟล์ `TC_TO_E2E.md` แล้ว commit ไว้ให้ทีมใช้ร่วมกัน **ห้ามใส่รหัสผ่าน** ให้ใส่แค่ชื่อตัวแปร env
-3. สกิลจะคัดลอก `step-evidence.ts` และ `clip-use.ts` ไปไว้ใน utils ของโปรเจกต์เมื่อใช้ครั้งแรก
+3. สกิลจะคัดลอก `step-evidence.ts`, `clip-use.ts` และ `highlight.ts` ไปไว้ใน utils ของโปรเจกต์เมื่อใช้ครั้งแรก
 
 ## วิธีใช้
 
@@ -146,7 +149,8 @@ node $SKILL/scripts/annotate-bug-image.mjs bugs/BUG-12.json
 - **assert ตาม Expected ในชีตเสมอ** ถ้าระบบทำต่างไปก็ปล่อยให้เคสตก แล้วจัดประเภทไว้ใน reason ห้ามแก้ Expected ให้ตรงกับระบบ
 - **record ก่อน assert** แม้เคสตก รายงานก็ยังมีค่าที่หน้าจอแสดงจริง
 - **ทุกแถวของชีตต้องอยู่ในรายงาน** รวมถึงขั้นที่ไม่ได้รันและเคส fixme
-- **ตรวจคลิปด้วยตาก่อนส่ง** ต้องเป็น 1920×1080, แผงอ่านออก และไม่จบด้วยหน้าขาว
+- **ตรวจคลิปด้วยตาก่อนส่ง** จอต้องครบ 1920×1080 และแผงอยู่ใต้ภาพ, เห็นกรอบส้ม, แผงอ่านออก และเฟรมท้ายเห็นผลขั้นสุดท้าย
+- **ให้ผู้ใช้ดูคลิปก่อนเผยแพร่** อัปเฉพาะข้อที่ผ่าน และเขียนลงชีตหลังผู้ใช้สั่งเท่านั้น
 
 ## ความปลอดภัย
 
